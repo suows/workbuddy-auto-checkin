@@ -1297,5 +1297,53 @@ class PublicLogTests(unittest.TestCase):
         self.assertIn("[secret]", text)
 
 
+class BrowserLoginTests(unittest.TestCase):
+    def test_pending_login_is_not_a_token(self) -> None:
+        import login_browser
+
+        self.assertIsNone(login_browser.refresh_from_token_body({"code": 11217, "msg": "login ing..."}))
+
+    def test_finished_login_keeps_only_the_refresh_token(self) -> None:
+        import login_browser
+
+        refresh = login_browser.refresh_from_token_body(
+            {
+                "code": 0,
+                "data": {
+                    "accessToken": "eyJhbGci.access.sig",
+                    "refreshToken": "eyJhbGci.refresh.sig",
+                },
+            }
+        )
+        self.assertEqual(refresh, "eyJhbGci.refresh.sig")
+
+    def test_encrypted_login_response_is_rejected(self) -> None:
+        import login_browser
+
+        with self.assertRaises(login_browser.LoginError):
+            login_browser.refresh_from_token_body(
+                {"code": 0, "data": {"refreshToken": "encrypted-blob"}}
+            )
+
+    def test_main_prints_refresh_token_and_writes_no_file(self) -> None:
+        import login_browser
+
+        refresh = "eyJhbGci.refresh.sig"
+        with mock.patch.object(
+            login_browser,
+            "start_login",
+            return_value=("https://www.codebuddy.cn", "state-1", "https://www.workbuddy.cn/login?state=state-1"),
+        ):
+            with mock.patch.object(login_browser, "wait_for_refresh", return_value=refresh):
+                with mock.patch.object(login_browser.webbrowser, "open"):
+                    with mock.patch("sys.stdout") as stdout:
+                        code = login_browser.main([])
+        printed = "".join(call.args[0] for call in stdout.write.call_args_list if call.args)
+        self.assertEqual(code, 0)
+        self.assertIn(refresh, printed)
+        self.assertNotIn("eyJhbGci.access.sig", printed)
+        self.assertFalse(os.path.exists("wb_login_result.json"))
+
+
 if __name__ == "__main__":
     unittest.main()

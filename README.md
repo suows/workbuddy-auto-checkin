@@ -100,9 +100,66 @@ Fork 出来的页面别人也能打开。登录态放在 Secrets 里，别人看
 
 打开后，能直接复制的登录文件是一大段以 `{` 开头、以 `}` 结尾的文字，里面有 `accessToken`，并且没有 `$wbEncrypted`。看到这样，就去做第 5 步，把整份文件贴进 Secret。
 
-如果里面是 `$wbEncrypted`，或者找不到 `accessToken`，这份文件贴进 GitHub 也不能用。不用反复重装桌面端。改用下面的短信办法，换一行 refreshToken。
+如果里面是 `$wbEncrypted`，或者找不到 `accessToken`，这份文件贴进 GitHub 也不能用。不用反复重装桌面端。先用下面的浏览器登录换一行 refreshToken。短信还能收到时，也可以用再后面的短信办法。
 
-### 登录文件不能用时：用短信换一行 refreshToken
+### 登录文件不能用时：用浏览器登录换一行 refreshToken
+
+短信提示「验证码请求频繁」、`12155`，或 PowerShell 报 `429 Too Many Requests` 时，不要继续重发短信。改用这一段。它不发短信。
+
+在你自己的 Windows 电脑上打开 PowerShell，把下面这一整段粘贴进去，按回车。浏览器会打开登录页。用微信扫码，或用页面上已经能用的登录方式完成登录。先不要再点获取短信验证码。登录成功后，终端只打出一行 refreshToken。这一行以 `eyJ` 开头，中间正好有两个英文句点 `.`。
+
+```powershell
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$headers = @{
+  "Accept" = "application/json"
+  "Content-Type" = "application/json"
+  "X-Domain" = "www.codebuddy.cn"
+  "X-No-Authorization" = "true"
+  "X-No-User-Id" = "true"
+  "X-No-Enterprise-Id" = "true"
+  "X-No-Department-Info" = "true"
+}
+
+$stateResp = Invoke-RestMethod -Method Post -Uri "https://www.codebuddy.cn/v2/plugin/auth/state?platform=workbuddy" -Headers $headers -Body "{}"
+if ($stateResp.code -ne 0 -and $stateResp.code -ne 200) { throw ([string]$stateResp.msg) }
+$state = [string]$stateResp.data.state
+$authUrl = [string]$stateResp.data.authUrl
+if (-not $state -or -not $authUrl) { throw "没有拿到登录链接" }
+
+Write-Host "请在打开的页面登录。优先用微信扫码，先不要再点获取短信验证码。"
+Write-Host $authUrl
+Start-Process $authUrl
+
+$refresh = ""
+for ($i = 0; $i -lt 150; $i++) {
+  Start-Sleep -Seconds 2
+  $tok = Invoke-RestMethod -Method Get -Uri ("https://www.codebuddy.cn/v2/plugin/auth/token?state=" + $state) -Headers $headers
+  if ($tok.code -eq 11217) { continue }
+  $candidate = [string]$tok.data.refreshToken
+  if ($candidate.StartsWith("eyJ") -and (($candidate.ToCharArray() | Where-Object { $_ -eq '.' }).Count -eq 2)) {
+    $refresh = $candidate
+    break
+  }
+  if ($tok.msg) { throw ([string]$tok.msg) }
+}
+if (-not $refresh) { throw "5 分钟内没有完成登录，请重新运行这一段" }
+
+Write-Host "把下一行整行贴进 GitHub Secret WORKBUDDY_ACCESS_TOKEN。不要发到聊天、Issue 或仓库。"
+Write-Host $refresh
+```
+
+已经 clone 了本仓库、并且电脑上有 Python 时，也可以运行：
+
+```bash
+python3 scripts/login_browser.py
+```
+
+它会打印登录页地址，并尝试打开浏览器。登录完成后，终端只打印 refreshToken。脚本不写文件，也不发短信。
+
+换到之后，按下面短信办法里的第 1 到第 4 步，把这一行更新到 `WORKBUDDY_ACCESS_TOKEN`，再手动跑一次。
+
+### 短信还能收到时：用验证码换一行 refreshToken
 
 在你自己的 Windows 电脑上打开 PowerShell。开始菜单里搜 **PowerShell**，打开后把下面这一整段粘贴进去，按回车。
 
@@ -172,11 +229,13 @@ curl.exe -sS -X POST "https://www.codebuddy.cn/v2/plugin/login/token" -H "Conten
 
 从打出来的 JSON 里只复制 `refreshToken` 的值，同样更新到 `WORKBUDDY_ACCESS_TOKEN`。复制时不要带两侧的引号。然后按上面的第 3 步手动跑一次。
 
+如果发送验证码时出现 `12155`、`429`，或提示请求频繁，停下来，改用上面的浏览器登录。不要马上重试短信。
+
 做完时你应该看到：Secret 里保存的是一行以 `eyJ` 开头、中间正好两个点的文字。接着从第 6 步看运行结果。
 
 ### 第 5 步：把登录态放进 Secret
 
-登录文件能直接打开时，整份未加密文件就可以当作登录态，不必自己剪出 token。文件里可能有邮箱或手机号，只贴进你自己仓库的 Secret，不要贴到聊天、Issue 或本页。短信换到的那一行，也贴进下面同一个名字，只贴那一行。
+登录文件能直接打开时，整份未加密文件就可以当作登录态，不必自己剪出 token。文件里可能有邮箱或手机号，只贴进你自己仓库的 Secret，不要贴到聊天、Issue 或本页。浏览器登录或短信换到的那一行，也贴进下面同一个名字，只贴那一行。
 
 1. 在记事本里按 `Ctrl + A`（macOS 用 `Command + A`）全选，再复制。
 2. 回到浏览器里**你的仓库**。
@@ -244,7 +303,7 @@ WORKBUDDY_ACCESS_TOKEN
 
 你的 Fork 每天自动跑三次，北京时间 00:36、12:23、20:41。GitHub 可能推迟或丢掉其中一次，后面的次数会补上。今天已经领过时，再跑会得到 `ALREADY`，不会多领 100 积分。
 
-登录大约过一段时间会失效。失效时这次运行是红色的，日志里有登录态失效或 HTTP 401。登录文件里还能复制 `accessToken` 时，重新打开桌面端并登录，再按第 4 步和第 5 步更新同一个 `WORKBUDDY_ACCESS_TOKEN`。文件里仍然没有可复制的 token 时，用上面的短信办法换一行新的 refreshToken，贴进同一个 Secret。然后按第 6 步再跑一次。
+登录大约过一段时间会失效。失效时这次运行是红色的，日志里有登录态失效或 HTTP 401。登录文件里还能复制 `accessToken` 时，重新打开桌面端并登录，再按第 4 步和第 5 步更新同一个 `WORKBUDDY_ACCESS_TOKEN`。文件里仍然没有可复制的 token 时，用上面的浏览器登录换一行新的 refreshToken，贴进同一个 Secret。短信还能收到时，也可以用短信办法。然后按第 6 步再跑一次。
 
 原仓库有更新时：打开你的 Fork，点 **Sync fork**（同步复刻），再点 **Update branch**（更新分支）。Secret 还在，不用重填。
 
@@ -256,9 +315,9 @@ WORKBUDDY_ACCESS_TOKEN
 
 | 日志里的意思 | 回到哪一步 |
 |--------------|------------|
-| 缺少 `WORKBUDDY_ACCESS_TOKEN`，或登录态不是可用的 | 第 5 步。名字要完全一致。登录文件能打开就贴整份；不能打开就贴短信换到的那一行 |
-| 看到 `$wbEncrypted`，或提示加密信封 | 用「登录文件不能用时」的短信办法，换一行带两个点的 refreshToken |
-| 登录态失效、HTTP 401、HTTP 403 | 登录文件里还有 `accessToken` 就重做第 4 步和第 5 步。没有就用短信办法换新的一行，再重跑 |
+| 缺少 `WORKBUDDY_ACCESS_TOKEN`，或登录态不是可用的 | 第 5 步。名字要完全一致。登录文件能打开就贴整份；不能打开就贴浏览器登录或短信换到的那一行 |
+| 看到 `$wbEncrypted`，或提示加密信封 | 用「登录文件不能用时」的浏览器登录，换一行带两个点的 refreshToken。短信被限流时不要重发 |
+| 登录态失效、HTTP 401、HTTP 403 | 登录文件里还有 `accessToken` 就重做第 4 步和第 5 步。没有就用浏览器登录换新的一行，再重跑 |
 | 网络错误，或接口暂时不可用 | 等 10 分钟，再做一次第 6 步 |
 | 积分没增加 100，或真实账户积分未增长 | 先看第 8 步加油站。圆点没变实心就再跑一次；仍失败就等下一次自动运行 |
 | 「活跃地图仍是轻轻路过」或只出现「轻轻路过」 | 今天的活跃地图已经点亮。到第 8 步看页面，今天这一格应显示「轻轻路过」 |
@@ -287,6 +346,7 @@ scripts/checkin.py
 | 部分 | 位置 |
 |------|------|
 | 签到脚本 | `scripts/checkin.py` |
+| 浏览器登录 | `scripts/login_browser.py`（本机运行，不发短信，不写文件） |
 | 测试 | `python3 scripts/test_checkin.py`（不访问网络） |
 | 定时 | `.github/workflows/daily-checkin.yml` |
 | 接口域名 | `https://www.codebuddy.cn`，备选 `https://copilot.tencent.com` |
@@ -314,11 +374,11 @@ Actions 上默认不打印账户总额、对比基准和历史签到日期。日
 |--------|------|----------|
 | 0 | 成功，或今天已经领过，并且活跃地图已点亮 | 不用处理 |
 | 1 | 没配登录态 | 检查 Secrets |
-| 2 | 登录态失效 | 登录文件里还有 `accessToken` 就写回 Secret。没有就用短信办法换一行 refreshToken，再手动跑一次 |
+| 2 | 登录态失效 | 登录文件里还有 `accessToken` 就写回 Secret。没有就用浏览器登录换一行 refreshToken，再手动跑一次 |
 | 3 | 网络或接口暂时不可用 | 等下一槽，或稍后手动跑 |
 | 4 | 积分没增加 100，或余额没增长 | 打开日志看增长额。日志里的「轻轻路过」表示活跃地图已经点亮 |
 
-accessToken 过期后，如果 Secret 里有 refreshToken 或整份未加密登录 JSON，脚本会先换一张新 accessToken 再重试。新 token 只在这一次运行里使用，不会写回仓库。登录文件里已经没有可复制的 token 时，用手册里的短信办法换一行新的 refreshToken，更新到 `WORKBUDDY_ACCESS_TOKEN`。
+accessToken 过期后，如果 Secret 里有 refreshToken 或整份未加密登录 JSON，脚本会先换一张新 accessToken 再重试。新 token 只在这一次运行里使用，不会写回仓库。登录文件里已经没有可复制的 token 时，用手册里的浏览器登录换一行新的 refreshToken，更新到 `WORKBUDDY_ACCESS_TOKEN`。短信被限流时不要重发验证码。
 
 ### 保管好登录态
 
