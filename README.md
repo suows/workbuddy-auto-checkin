@@ -104,9 +104,19 @@ Fork 出来的页面别人也能打开。登录态放在 Secrets 里，别人看
 
 ### 登录文件不能用时：用浏览器登录换一行 refreshToken
 
-短信提示「验证码请求频繁」、`12155`，或 PowerShell 报 `429 Too Many Requests` 时，不要继续重发短信。改用这一段。它不发短信。
+这条路不发短信。短信提示「验证码请求频繁」、`12155`，或 PowerShell 报 `429 Too Many Requests` 时，用这一节，不要继续重发短信。
 
-在你自己的 Windows 电脑上打开 PowerShell，把下面这一整段粘贴进去，按回车。浏览器会打开登录页。用微信扫码，或用页面上已经能用的登录方式完成登录。先不要再点获取短信验证码。登录成功后，终端只打出一行 refreshToken。这一行以 `eyJ` 开头，中间正好有两个英文句点 `.`。
+做完时你应该看到：终端最后打出一行以 `eyJ` 开头、中间正好两个英文句点 `.` 的文字。然后把它更新到 Secret，再手动跑一次签到。
+
+#### 1. 打开 PowerShell
+
+1. 在你自己的 Windows 电脑上，点开始菜单。
+2. 搜索 **PowerShell**，打开 **Windows PowerShell**。
+3. 窗口标题里有 `Windows PowerShell`，光标停在 `PS C:\Users\你的用户名>` 后面。
+
+#### 2. 粘贴完整命令
+
+把下面这一整段复制下来，在 PowerShell 窗口里右键粘贴，按回车。不要拆成几行分别执行。
 
 ```powershell
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -121,7 +131,22 @@ $headers = @{
   "X-No-Department-Info" = "true"
 }
 
-$stateResp = Invoke-RestMethod -Method Post -Uri "https://www.codebuddy.cn/v2/plugin/auth/state?platform=workbuddy" -Headers $headers -Body "{}"
+function Read-WorkBuddyError($err) {
+  $resp = $err.Exception.Response
+  if ($null -eq $resp) { return $err.Exception.Message }
+  try {
+    $reader = New-Object System.IO.StreamReader($resp.GetResponseStream())
+    $text = $reader.ReadToEnd()
+    if ($text) { return $text }
+  } catch {}
+  return $err.Exception.Message
+}
+
+try {
+  $stateResp = Invoke-RestMethod -Method Post -Uri "https://www.codebuddy.cn/v2/plugin/auth/state?platform=workbuddy" -Headers $headers -Body "{}"
+} catch {
+  throw (Read-WorkBuddyError $_)
+}
 if ($stateResp.code -ne 0 -and $stateResp.code -ne 200) { throw ([string]$stateResp.msg) }
 $state = [string]$stateResp.data.state
 $authUrl = [string]$stateResp.data.authUrl
@@ -134,30 +159,77 @@ Start-Process $authUrl
 $refresh = ""
 for ($i = 0; $i -lt 150; $i++) {
   Start-Sleep -Seconds 2
-  $tok = Invoke-RestMethod -Method Get -Uri ("https://www.codebuddy.cn/v2/plugin/auth/token?state=" + $state) -Headers $headers
+  try {
+    $tok = Invoke-RestMethod -Method Get -Uri ("https://www.codebuddy.cn/v2/plugin/auth/token?state=" + $state) -Headers $headers
+  } catch {
+    continue
+  }
   if ($tok.code -eq 11217) { continue }
   $candidate = [string]$tok.data.refreshToken
-  if ($candidate.StartsWith("eyJ") -and (($candidate.ToCharArray() | Where-Object { $_ -eq '.' }).Count -eq 2)) {
+  if ($candidate -and $candidate.StartsWith("eyJ") -and (($candidate.ToCharArray() | Where-Object { $_ -eq '.' }).Count -eq 2)) {
     $refresh = $candidate
     break
   }
-  if ($tok.msg) { throw ([string]$tok.msg) }
+  if ($tok.code -ne 0 -and $tok.code -ne 200 -and $tok.msg) { throw ([string]$tok.msg) }
 }
-if (-not $refresh) { throw "5 分钟内没有完成登录，请重新运行这一段" }
+if (-not $refresh) { throw "5 分钟内没有完成登录。请重新粘贴这一整段，并在 5 分钟内完成页面登录。" }
 
-Write-Host "把下一行整行贴进 GitHub Secret WORKBUDDY_ACCESS_TOKEN。不要发到聊天、Issue 或仓库。"
+Write-Host "登录成功。下面这一整行就是 refreshToken。"
+Write-Host "把它整行贴进 GitHub Secret WORKBUDDY_ACCESS_TOKEN。不要发到聊天、Issue 或仓库。"
 Write-Host $refresh
 ```
 
-已经 clone 了本仓库、并且电脑上有 Python 时，也可以运行：
+命令开始后，PowerShell 会打印一行登录链接，并尝试打开浏览器。窗口先不要关。它会每隔 2 秒查看一次，最多等 5 分钟。
+
+#### 3. 在浏览器里登录
+
+1. 如果浏览器没有自动打开，复制 PowerShell 里打印出来的那一行 `https://` 链接，贴到浏览器地址栏，按回车。
+2. 页面提示「登录链接不完整」时，回到 PowerShell，按 `Ctrl + C` 停掉，再从第 2 步重新粘贴整段命令。
+3. 用微信扫码，或用这个页面上已经能用的登录方式，登录你平时用的那个 WorkBuddy 账号。
+4. 先不要在这个页面再点获取短信验证码。
+5. 页面显示登录成功后，回到 PowerShell 窗口等待。
+
+#### 4. 核对终端打出的那一行
+
+登录成功后，PowerShell 最后会单独打出一行很长的文字。核对这三件事：
+
+1. 以 `eyJ` 开头。
+2. 中间正好有两个英文句点 `.`，也就是整行被分成三段。
+3. 这一行前后没有引号，也没有空格。
+
+用鼠标选中这一整行，按 `Ctrl + C` 复制。不要复制上面的中文说明。不要把这一行发到聊天、Issue 或仓库。
+
+如果 5 分钟后出现「5 分钟内没有完成登录」，说明页面登录没有在等待时间内完成。重新从第 2 步粘贴整段命令，并在打开的新页面上登录。旧链接不能再用。
+
+#### 5. 更新 Secret 并手动跑一次
+
+1. 打开浏览器，进入**你自己的**仓库，地址栏里要有你的 GitHub 用户名。
+2. 点 **Settings → Secrets and variables → Actions**。
+3. 找到 `WORKBUDDY_ACCESS_TOKEN`，点右侧铅笔图标。还没有这一行时，点 **New repository secret**，Name 填 `WORKBUDDY_ACCESS_TOKEN`。
+4. Secret 一格只粘贴刚才那一整行。不要另加引号，不要只粘贴最后几个字。
+5. 点 **Update secret** 或 **Add secret**。
+6. 打开 **Actions → WorkBuddy Daily Checkin → Run workflow**。
+7. Branch 选 `main`，再点一次绿色的 **Run workflow**。
+8. 等这次运行结束。成功时左边是绿色对勾，日志最后一行的 `result` 是 `CLAIMED` 或 `ALREADY`。
+
+这次运行成功后，按下面的第 7 步看日志，再按第 8 步在 WorkBuddy 里核验。
+
+#### 没有 Windows，或已经下载了本仓库
+
+macOS 或 Linux 上，先安装 Python 3，再在仓库目录运行：
 
 ```bash
 python3 scripts/login_browser.py
 ```
 
-它会打印登录页地址，并尝试打开浏览器。登录完成后，终端只打印 refreshToken。脚本不写文件，也不发短信。
+仓库是公开的，也可以只下载这一个脚本再运行：
 
-换到之后，按下面短信办法里的第 1 到第 4 步，把这一行更新到 `WORKBUDDY_ACCESS_TOKEN`，再手动跑一次。
+```bash
+curl -fsSL -o login_browser.py https://raw.githubusercontent.com/suows/workbuddy-auto-checkin/main/scripts/login_browser.py
+python3 login_browser.py
+```
+
+它会打印登录页地址，并尝试打开浏览器。登录完成后，终端只打印 refreshToken。脚本不写文件，也不发短信。拿到那一行之后，仍按上面第 4 步和第 5 步更新 Secret。
 
 ### 短信还能收到时：用验证码换一行 refreshToken
 
